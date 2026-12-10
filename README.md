@@ -1,24 +1,31 @@
 ## 1. Chunking Method
 
-I used RecursiveCharacterTextSplitter with a chunk size of 800 characters and an overlap of 150 characters.
+I used a custom Markdown heading splitter followed by RecursiveCharacterTextSplitter with a chunk size of 800 characters and an overlap of 150 characters.
 
-This method splits documents at headings, paragraphs, newlines and spaces before splitting individual characters. The overlap helps preserve context between consecutive chunks.
+The documentation is first divided into sections based on Markdown headings, then split at paragraphs, newlines and spaces before splitting individual characters. The overlap helps preserve context between consecutive chunks.
 
-The original dataset contains 14 Activities guides and 4 Tutorials, producing 278 chunks before adding the supplementary Gateway documents.
+Each chunk includes the document title, section heading and original source path to preserve its context.
+
+The custom heading splitter preserves code indentation and ignores headings inside fenced code blocks.
+
+The primary dataset contains 14 Activities guides and 4 Tutorials, along with two supplementary Gateway documents.
 
 ## 2. Chunk Cleaning
 
 The MDX files are cleaned using regular expressions before embedding.
 
-- YAML frontmatter is removed because it contains unnecessary metadata.
+- YAML frontmatter is removed after extracting the document title.
 - Import lines are removed to reduce rendering-related noise.
 - Markdown links and image references are replaced with their descriptive text.
-- MDX component tags such as Card, Note and Tabs are removed while keeping their inner text.
+- PascalCase MDX component tags such as Card, Note and ManualAnchor are removed while keeping their inner text.
+- HTML entities are decoded outside protected code spans.
 - Extra blank lines are normalized.
+- Inline code and fenced code blocks are protected.
 
-Code examples are generally preserved because they contain useful technical information. Each document also retains its original source path.
+Code examples, indentation and uppercase placeholders such as `<APPLICATION_ID>` are preserved because they contain useful technical information.
 
-The cleaning method is regex-based, so it does not handle every possible MDX component or distinguish imports inside code blocks.
+Each document also retains its original source path.
+
 
 ## 3. Embedding Model
 
@@ -28,13 +35,19 @@ The model generates 384-dimensional vectors. I selected it because it is lightwe
 
 The embeddings are normalized to support cosine-based retrieval.
 
+The model may struggle to rank specialized technical documentation accurately, so the retrieval count was increased from five to eight chunks to provide more relevant context.
+
 ## 4. Vector Database
 
-I used ChromaDB with cosine distance and a collection named discord_docs.
+I used ChromaDB with cosine distance and a collection named discord_docs_v2.
 
 Cosine distance measures the difference in direction between two vectors. A smaller distance indicates greater semantic similarity.
 
-The search tool retrieves the five closest document chunks and returns their content and source paths.
+The search tool retrieves the eight closest document chunks and returns their content and source paths.
+
+Each chunk is assigned a deterministic SHA-256 identifier based on its source path and content. Identical chunks from the same source are removed, and the previous collection is deleted before rebuilding to prevent duplicate vectors.
+
+Verification cells check for duplicate chunks and missing title or section metadata.
 
 The main dataset was collected from:
 
@@ -48,10 +61,7 @@ Two additional documents were included:
 
 These were added because the required Invalid Shard question is outside the original Activities and Tutorials dataset.
 
-A direct retrieval test for "Discord Activity Content Security Policy" returned:
-
-- how-activities-work.mdx — distance: 0.4091205
-- development-guides.mdx — distance: 0.4098176
+The direct retrieval test uses the query "Discord Activities Content Security Policy CSP external API proxy URL mappings" and returns eight chunks with their cosine distances, titles, sections and source paths.
 
 ## 5. Sample Questions and Retrieved Context
 
@@ -82,9 +92,7 @@ What's today's date?
 
 No vector database retrieval was required.
 
-The time tool returned:
-
-2026-12-10 15:18:04 EET
+The get_time tool retrieves the current date and time using the Africa/Cairo timezone.
 
 ### Question 4: Linked Roles
 
@@ -112,9 +120,7 @@ The retrieved tutorial contains the following environment variables:
 - DISCORD_REDIRECT_URI
 - COOKIE_SECRET
 
-The time tool returned:
-
-2026-12-10 15:18:13 EET
+The time tool retrieves the current date for the comment header.
 
 ### Question 6: Greeting
 
@@ -130,15 +136,27 @@ The agent node uses Gemini to decide whether a tool is required. The tools_condi
 
 After a tool is executed, its result is returned to the agent to generate an answer.
 
-The agent has two tools:
+Tool error handling is enabled to prevent tool failures from crashing the agent.
+
+The original agent has two tools:
 
 search_discord_docs(query)
 
-Searches ChromaDB and returns the five most relevant documentation chunks with their source paths.
+Searches ChromaDB and returns the eight most relevant documentation chunks with their titles, sections and source paths.
 
 get_time(timezone)
 
 Returns the current date and time using Python datetime and ZoneInfo. The default timezone is Africa/Cairo.
+
+The extended agent includes two additional tools:
+
+get_discord_status()
+
+Retrieves the current operational status of Discord using its official public status API.
+
+search_discord_images(query)
+
+Retrieves relevant documentation images using 512-dimensional CLIP embeddings stored in a separate ChromaDB collection. Image retrieval combines cosine distance with filename and caption keyword matching.
 
 Conversation memory is implemented using InMemorySaver. Both Linked Roles questions use the same thread ID, allowing the agent to understand the context of the follow-up question.
 
@@ -147,6 +165,8 @@ Conversation memory is implemented using InMemorySaver. Both Linked Roles questi
 ![LangGraph Agent Graph](agent_graph.png)
 
 ## 7. Agent Execution Traces
+
+The following traces are from the original recorded evaluation. Tool arguments and retrieval results may change when running the updated implementation.
 
 ### Test 1: Docs Only
 
@@ -267,4 +287,3 @@ Tools called: None.
 Final answer:
 
 The agent offered assistance with Discord development, API documentation, bots, slash commands and interactions.
-
